@@ -44,6 +44,7 @@ export function safeError(error) {
 export function createNightscoutClient(config, {
   fetchImpl = fetch,
   now = Date.now,
+  monotonicNow = () => performance.now(),
   log = (code) => console.error(`Nightscout adapter: ${code}`),
 } = {}) {
   let snapshot;
@@ -77,13 +78,13 @@ export function createNightscoutClient(config, {
       );
       log(failure.code);
     } finally {
-      expires = now() + config.pollMs;
+      expires = monotonicNow() + config.pollMs;
     }
   }
 
   return {
     async getSummary() {
-      if (now() >= expires && !inFlight) {
+      if (monotonicNow() >= expires && !inFlight) {
         inFlight = refresh().finally(() => { inFlight = undefined; });
       }
       if (inFlight) await inFlight;

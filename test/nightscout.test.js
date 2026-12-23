@@ -32,6 +32,7 @@ test("coalesces concurrent requests and recalculates age/freshness from cached e
   const gate = new Promise((resolve) => { release = resolve; });
   const client = createNightscoutClient(settings(), {
     now: () => clock,
+    monotonicNow: () => clock,
     fetchImpl: async () => {
       calls++;
       await gate;
@@ -58,6 +59,7 @@ test("failure clears a previous successful result, is rate-limited, and recovers
   const codes = [];
   const client = createNightscoutClient(settings(), {
     now: () => clock,
+    monotonicNow: () => clock,
     log: (code) => codes.push(code),
     fetchImpl: async () => {
       calls++;
@@ -76,6 +78,60 @@ test("failure clears a previous successful result, is rate-limited, and recovers
   fail = false;
   assert.equal((await client.getSummary()).status, "Current");
   assert.equal(calls, 3);
+});
+
+for (const initialFailure of [false, true]) {
+  test(`expires a cached ${initialFailure ? "failure" : "success"} after elapsed time despite wall-clock rollback`, async () => {
+    let wallClock = now + 3_600_000;
+    let elapsed = 0;
+    let calls = 0;
+    const client = createNightscoutClient(settings(), {
+      now: () => wallClock,
+      monotonicNow: () => elapsed,
+      log: () => {},
+      fetchImpl: async () => {
+        calls++;
+        if (initialFailure && calls === 1) throw new Error("Synthetic connection failure");
+        return json([entry()]);
+      },
+    });
+    if (initialFailure) {
+      await assert.rejects(client.getSummary(), { code: "upstream_network" });
+    } else {
+      assert.equal((await client.getSummary()).status, "Stale data");
+    }
+    wallClock = now;
+    elapsed = 29_999;
+    if (initialFailure) {
+      await assert.rejects(client.getSummary(), { code: "upstream_network" });
+    } else {
+      assert.equal((await client.getSummary()).status, "Current");
+    }
+    assert.equal(calls, 1);
+    elapsed = 30_000;
+    const results = await Promise.all(Array.from({ length: 10 }, () => client.getSummary()));
+    assert.ok(results.every((summary) => summary.status === "Current"));
+    assert.equal(calls, 2);
+  });
+}
+
+test("a forward wall-clock jump updates freshness without expiring the cache early", async () => {
+  let wallClock = now;
+  let elapsed = 0;
+  let calls = 0;
+  const client = createNightscoutClient(settings(), {
+    now: () => wallClock,
+    monotonicNow: () => elapsed,
+    fetchImpl: async () => { calls++; return json([entry()]); },
+  });
+  assert.equal((await client.getSummary()).status, "Current");
+  wallClock += 3_600_000;
+  elapsed = 29_999;
+  assert.equal((await client.getSummary()).status, "Stale data");
+  assert.equal(calls, 1);
+  elapsed = 30_000;
+  await client.getSummary();
+  assert.equal(calls, 2);
 });
 
 for (const status of [301, 401, 403, 429, 500, 503]) {

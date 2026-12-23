@@ -277,8 +277,10 @@ display units across seven actual minutes. The separate `delta` field includes
 units, while `trend` uses the units shown in `glucose`.
 
 Successful and failed upstream attempts are cached in memory for the poll
-interval to limit load; concurrent requests share one attempt. **Any refresh
-failure discards the previous good result.** Age and stale state are recomputed
+interval to limit load; concurrent requests share one attempt. Cache expiry uses
+elapsed time, so system-clock corrections do not delay retries or trigger early
+refreshes. Reading age still uses the system clock and the sensor timestamp.
+**Any refresh failure discards the previous good result.** Age and stale state are recomputed
 on every adapter response, so a cached reading can become stale before the next
 upstream fetch. No requests run while nobody is querying the adapter.
 
